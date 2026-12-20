@@ -1,0 +1,80 @@
+name: Render 1080p Remotion Video (8x Parallel)
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  render-chunk:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Install Chromium system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 || true
+          npx remotion browser ensure
+
+      - name: Render frame chunk ${{ matrix.chunk }}/8
+        run: |
+          TOTAL_FRAMES=$(node -e "const c=require('./src/audio_cues.json'); console.log(Math.ceil(c.duration*30));")
+          CHUNKS=8
+          IDX=${{ matrix.chunk }}
+          PER=$(( (TOTAL_FRAMES + CHUNKS - 1) / CHUNKS ))
+          START=$(( IDX * PER ))
+          END=$(( START + PER - 1 ))
+          if [ "$END" -ge "$TOTAL_FRAMES" ]; then END=$(( TOTAL_FRAMES - 1 )); fi
+          echo "Rendering frames $START-$END of $TOTAL_FRAMES"
+          npx remotion render src/index.ts FakeParis "chunk-${IDX}.mp4" \
+            --frames="${START}-${END}" \
+            --gl=swangle \
+            --concurrency=4 \
+            --props='{"noAudio":true}'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.chunk }}
+          path: chunk-${{ matrix.chunk }}.mp4
+
+  merge:
+    needs: render-chunk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: chunk-*
+          merge-multiple: true
+
+      - name: Stitch chunks + audio with ffmpeg
+        run: |
+          for i in 0 1 2 3 4 5 6 7; do
+            echo "file 'chunk-${i}.mp4'" >> list.txt
+          done
+          ffmpeg -y -f concat -safe 0 -i list.txt -i public/mix.wav \
+            -c:v copy -c:a aac -b:a 192k -shortest \
+            whatif-central-fake-paris-1080p.mp4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whatif-central-fake-paris-1080p
+          path: whatif-central-fake-paris-1080p.mp4
