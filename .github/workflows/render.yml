@@ -67,11 +67,16 @@ jobs:
 
       - name: Stitch chunks + audio with ffmpeg
         run: |
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          ls -la
+          rm -f list.txt
           for i in 0 1 2 3 4 5 6 7; do
-            echo "file 'chunk-${i}.mp4'" >> list.txt
+            f=$(find . -maxdepth 3 -name "chunk-${i}.mp4" | head -n 1)
+            echo "file '$PWD/$f'" >> list.txt
           done
+          cat list.txt
           ffmpeg -y -f concat -safe 0 -i list.txt -i public/mix.wav \
-            -c:v copy -c:a aac -b:a 192k -shortest \
+            -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k -shortest \
             whatif-central-fake-paris-1080p.mp4
 
       - uses: actions/upload-artifact@v4
